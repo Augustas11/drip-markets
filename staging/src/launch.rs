@@ -128,9 +128,12 @@ pub struct OracleCfg {
     pub push_cu_limit: u32,
     #[serde(default = "default_open_mark_age")]
     pub open_max_mark_age_ms: u64,
-    /// price_source = "flop" (devnet demo, docs/flop-compute/INDEX.md): FLOP's
-    /// read-only MCP endpoint, rolling window, minimum prints in it, max age of
-    /// the newest print, and how often to refetch.
+    /// price_source = "flop" (devnet demo, docs/flop-compute/INDEX.md): FLOP
+    /// testnet's settlements, FLOP's read-only MCP endpoint (model registry
+    /// only), rolling window, minimum prints in it, max age of the newest
+    /// print, and how often to refetch.
+    #[serde(default = "default_flop_settlements_url")]
+    pub flop_settlements_url: String,
     #[serde(default = "default_flop_mcp_url")]
     pub flop_mcp_url: String,
     #[serde(default = "default_flop_window_s")]
@@ -252,6 +255,7 @@ fn default_push_min_move_bps() -> u64 { 1 }
 fn default_priority_fee() -> u64 { 10_000 }
 fn default_push_cu_limit() -> u32 { 14_000 }
 fn default_open_mark_age() -> u64 { 1000 }
+fn default_flop_settlements_url() -> String { "https://testnet.flopscan.io/api/settlement-prices".into() }
 fn default_flop_mcp_url() -> String { "https://mcp.flop.network/mcp".into() }
 fn default_flop_window_s() -> u64 { 6 * 3600 }
 fn default_flop_min_prints() -> usize { 20 }

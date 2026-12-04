@@ -86,7 +86,7 @@ struct Pagination {
 }
 
 const PAGE: usize = 100;
-/// 2,000 settlements; FLOP devnet ran ~210 in a 6 h window on 2026-11-10.
+/// 2,000 settlements; FLOP testnet ran ~60,000 a day (~630 per 15 min) on 2026-12-03.
 const MAX_PAGES: usize = 20;
 
 impl Row {
@@ -514,8 +514,8 @@ pub fn status(or: Option<&OrQuote>, side: &Result<FlopSide>, mix: Option<&Window
 
 impl FlopIndex {
     pub fn new(cfg: &launch::OracleCfg) -> Result<Self> {
-        if !cfg.flop_mcp_url.starts_with("https://") {
-            bail!("flop_mcp_url must start with https://");
+        if !cfg.flop_mcp_url.starts_with("https://") || !cfg.flop_settlements_url.starts_with("https://") {
+            bail!("flop_mcp_url and flop_settlements_url must start with https://");
         }
         if cfg.flop_min_prints == 0 || cfg.flop_window_s == 0 || cfg.flop_window_s > 7 * 86_400 {
             bail!("flop_min_prints must be > 0 and flop_window_s in 1..=604800");
@@ -733,12 +733,14 @@ fn fetch(client: &reqwest::blocking::Client, o: &launch::OracleCfg) -> Result<Ve
     let mut seen = HashSet::new();
     let mut prints = Vec::new();
     for page in 0..MAX_PAGES {
-        let body = serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": "flop_list_settlements",
-                       "arguments": {"limit": PAGE, "offset": page * PAGE}},
-        });
-        let page = parse_page(&post(client, o, &body)?)?;
+        let text = client
+            .get(&o.flop_settlements_url)
+            .query(&[("limit", PAGE), ("offset", page * PAGE)])
+            .query(&[("observationHead", "finalized")])
+            .send()?
+            .error_for_status()?
+            .text()?;
+        let page: Page = serde_json::from_str(&text).context("flop: not a settlement page")?;
         let oldest = page.data.iter().map(|r| r.settled_at).min();
         for row in &page.data {
             if seen.insert((row.extrinsic_hash.clone(), row.event_index)) {
@@ -817,10 +819,6 @@ pub fn table(mark_e6: u64, models: &[Model], o: &launch::OracleCfg) -> String {
 
 /// The MCP reply is JSON or server-sent events; the first event carrying a
 /// `result` or `error` is the reply. The tool result is JSON text.
-fn parse_page(text: &str) -> Result<Page> {
-    serde_json::from_str(&tool_text(text)?).context("flop: tool result is not a settlement page")
-}
-
 fn tool_text(text: &str) -> Result<String> {
     let normalized = text.replace("\r\n", "\n");
     let mut events = normalized.split("\n\n").filter_map(|event| {
@@ -1031,7 +1029,8 @@ mod tests {
 
     fn cfg() -> launch::OracleCfg {
         let c = launch::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../launch/flop-compute.toml")).unwrap();
-        c.oracle
+        // The fixtures space prints a minute apart.
+        launch::OracleCfg { flop_window_s: 6 * 3600, flop_max_age_s: 1800, ..c.oracle }
     }
 
     /// 0.003 FLOP per G_n, the devnet gateway list price.
@@ -1215,6 +1214,7 @@ mod tests {
         let reply = serde_json::json!({"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":inner}]}});
         let sse = format!("event: message\ndata: {reply}\n\n");
         // `data:` with no space is valid SSE too.
+        let parse_page = |text: &str| -> Result<Page> { Ok(serde_json::from_str(&tool_text(text)?)?) };
         assert_eq!(parse_page(&format!("data:{reply}\n")).unwrap().data.len(), 1);
         // A notification event before the reply is skipped.
         let note = r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{}}"#;
