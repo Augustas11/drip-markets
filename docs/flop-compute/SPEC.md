@@ -23,7 +23,7 @@ contract (`size_q` = 1e6) is 1M benchmark tokens.
 | Leg | Source | Refresh | Stale when |
 |---|---|---|---|
 | Mark (`openrouter`) | OpenRouter endpoints list for qwen/qwen3.8-27b: each up endpoint's 15:1 blend, weighted 1/price² | 5 min | no successful fetch for 30 min |
-| FLOP side (check; mark under `flop_standin`) | FLOP Network spot settlements, all models, 6 h window, GN-weighted median of escrow / aggregateGn | 60 s | < 20 prints, < 3 miners, < 3 buyers, or newest print > 30 min old |
+| FLOP side (check; mark under `flop_standin`) | FLOP testnet spot settlements, all models, 15 min window, GN-weighted median of escrow / aggregateGn | 60 s | < 20 prints, < 3 miners, < 3 buyers, or newest print > 5 min old |
 
 **How endpoints combine** (`or_weighting = inverse_square`, decision
 2026-11-11). Each up endpoint (OpenRouter status 0) has a blended price

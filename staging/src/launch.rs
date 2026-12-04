@@ -257,9 +257,9 @@ fn default_push_cu_limit() -> u32 { 14_000 }
 fn default_open_mark_age() -> u64 { 1000 }
 fn default_flop_settlements_url() -> String { "https://testnet.flopscan.io/api/settlement-prices".into() }
 fn default_flop_mcp_url() -> String { "https://mcp.flop.network/mcp".into() }
-fn default_flop_window_s() -> u64 { 6 * 3600 }
+fn default_flop_window_s() -> u64 { 900 }
 fn default_flop_min_prints() -> usize { 20 }
-fn default_flop_max_age_s() -> u64 { 1800 }
+fn default_flop_max_age_s() -> u64 { 300 }
 fn default_flop_refresh_s() -> u64 { 60 }
 fn default_flop_min_miners() -> usize { 3 }
 fn default_flop_gn_per_mtok() -> u64 { 52_000_000 }
