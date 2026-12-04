@@ -39,11 +39,12 @@ matcher_max_ref_age_slots = 80
 # spot, non-self-trade settlements in the last flop_window_s; stale (no push)
 # with fewer than flop_min_prints or flop_min_miners distinct miners in the
 # window, or when the newest is older than flop_max_age_s.
-# FLOP devnet ran ~35 settlements an hour on 2026-11-10.
-flop_mcp_url = "https://mcp.flop.network/mcp"
-flop_window_s = 21600
+# FLOP testnet ran ~60,000 settlements a day on 2026-12-03 (~630 per window).
+flop_settlements_url = "https://testnet.flopscan.io/api/settlement-prices"
+flop_mcp_url = "https://mcp.flop.network/mcp"  # model registry only
+flop_window_s = 900
 flop_min_prints = 20
-flop_max_age_s = 1800
+flop_max_age_s = 300
 flop_refresh_s = 60
 flop_min_miners = 3
 # Qwen3.8-27B: 52 GF/token = 52e6 G_n per 1M tokens.

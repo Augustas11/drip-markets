@@ -15,8 +15,8 @@ audited.** See "What this is not" below.
 
 ## The index
 
-**Input.** Every realized compute-channel settlement FLOP reports
-(`flop_list_settlements` on FLOP's read-only MCP server), with:
+**Input.** Every realized compute-channel settlement FLOP
+testnet reports (`testnet.flopscan.io/api/settlement-prices`), with:
 
 - `marketKind` = `spot` (forwards are left out);
 - `settlementKind` = `settled`;
@@ -24,7 +24,7 @@ audited.** See "What this is not" below.
 - positive `aggregateGn` (compute delivered) and positive `escrow`.
 
 **Value.** The GN-weighted median of the buyer's price, `escrow / aggregateGn`
-(FLOP per G_n), over those settlements in the last 6 hours. Sort the prints by price and take the lowest price at
+(FLOP per G_n), over those settlements in the last 15 minutes. Sort the prints by price and take the lowest price at
 which half of the window's GN is covered. A median ignores one odd print;
 weighting by GN means a large job counts more than a tiny one.
 
@@ -95,8 +95,8 @@ heartbeat, like the SOL-PERP pusher.
 The index is **stale**, and the pusher sends nothing, when:
 
 - (mark source `openrouter`) no successful OpenRouter fetch for 30 minutes; or
-- (FLOP side) the 6-hour window holds fewer than 20 prints, or fewer than 3 distinct miners or buyers; or
-- the newest print is more than 30 minutes old; or
+- (FLOP side) the 15-minute window holds fewer than 20 prints, or fewer than 3 distinct miners or buyers; or
+- the newest print is more than 5 minutes old; or
 - FLOP's endpoint fails or returns something we can't parse.
 
 When the index is stale, the on-chain mark just ages. There is no fallback:

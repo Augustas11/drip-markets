@@ -86,7 +86,7 @@ struct Pagination {
 }
 
 const PAGE: usize = 100;
-/// 2,000 settlements; FLOP devnet ran ~210 in a 6 h window on 2026-11-10.
+/// 2,000 settlements; FLOP testnet ran ~60,000 a day (~630 per 15 min) on 2026-12-03.
 const MAX_PAGES: usize = 20;
 
 impl Row {
@@ -514,8 +514,8 @@ pub fn status(or: Option<&OrQuote>, side: &Result<FlopSide>, mix: Option<&Window
 
 impl FlopIndex {
     pub fn new(cfg: &launch::OracleCfg) -> Result<Self> {
-        if !cfg.flop_mcp_url.starts_with("https://") {
-            bail!("flop_mcp_url must start with https://");
+        if !cfg.flop_mcp_url.starts_with("https://") || !cfg.flop_settlements_url.starts_with("https://") {
+            bail!("flop_mcp_url and flop_settlements_url must start with https://");
         }
         if cfg.flop_min_prints == 0 || cfg.flop_window_s == 0 || cfg.flop_window_s > 7 * 86_400 {
             bail!("flop_min_prints must be > 0 and flop_window_s in 1..=604800");
@@ -588,7 +588,26 @@ impl FlopIndex {
         let or: OrCache = Arc::new(Mutex::new(None));
         // A warm start that reached a mark can push before the first live step.
         let rule_cache: RuleCache = Arc::new(Mutex::new(rule.as_ref().and_then(|r| Some((r.last_at()?, r.last_mark())))));
-        let (writer, or_writer, rule_writer, o) = (Arc::clone(&cached), Arc::clone(&or), Arc::clone(&rule_cache), cfg.clone());
+        let (flop_reads, or_writer, rule_writer, o) = (Arc::clone(&cached), Arc::clone(&or), Arc::clone(&rule_cache), cfg.clone());
+        // Its own thread: slow settlement pages must not delay OpenRouter's
+        // 5-minute steps.
+        let (writer, flop_client, flop_cfg) = (Arc::clone(&cached), client.clone(), cfg.clone());
+        std::thread::spawn(move || loop {
+            let fetched = fetch(&flop_client, &flop_cfg).map_err(|e| format!("{e:#}"));
+            let mut cache = writer.lock().unwrap_or_else(|p| p.into_inner());
+            match fetched {
+                // One failed read keeps the last good prints; the FLOP side still
+                // ages them out after `flop_max_age_s`.
+                Err(e) if matches!(*cache, Some(Ok(_))) => eprintln!("flop read failed (keeping last read): {e}"),
+                Err(e) => {
+                    eprintln!("flop read failed: {e}");
+                    *cache = Some(Err(e));
+                }
+                Ok(prints) => *cache = Some(Ok(prints)),
+            }
+            drop(cache);
+            std::thread::sleep(Duration::from_secs(flop_cfg.flop_refresh_s));
+        });
         let mut models: Vec<Model> = Vec::new();
         let (mut models_at, mut or_at) = (None::<Instant>, None::<Instant>);
         let (mut last_table, mut last_status) = (String::new(), String::new());
@@ -620,7 +639,7 @@ impl FlopIndex {
                     Err(e) => eprintln!("openrouter read failed: {e:#}"),
                 }
             }
-            let fetched = fetch(&client, &o).map_err(|e| format!("{e:#}"));
+            let fetched = flop_reads.lock().unwrap_or_else(|p| p.into_inner()).clone().unwrap_or_else(|| Err("no read yet".into()));
             let now = launch::now_ms();
             let or_now = or_writer.lock().unwrap_or_else(|p| p.into_inner()).clone();
             let side = match &fetched {
@@ -645,18 +664,6 @@ impl FlopIndex {
                     last_table = t;
                 }
             }
-            let mut cache = writer.lock().unwrap_or_else(|p| p.into_inner());
-            match fetched {
-                // One failed read keeps the last good prints; the FLOP side still
-                // ages them out after `flop_max_age_s`.
-                Err(e) if matches!(*cache, Some(Ok(_))) => eprintln!("flop read failed (keeping last read): {e}"),
-                Err(e) => {
-                    eprintln!("flop read failed: {e}");
-                    *cache = Some(Err(e));
-                }
-                Ok(prints) => *cache = Some(Ok(prints)),
-            }
-            drop(cache);
             std::thread::sleep(Duration::from_secs(o.flop_refresh_s));
         });
         Ok(Self { cfg: cfg.clone(), cached, or, rule: rule_cache, last_inputs: None })
@@ -726,6 +733,17 @@ impl FlopIndex {
     }
 }
 
+fn fetch_page(client: &reqwest::blocking::Client, o: &launch::OracleCfg, page: usize) -> Result<Page> {
+    let text = client
+        .get(&o.flop_settlements_url)
+        .query(&[("limit", PAGE), ("offset", page * PAGE)])
+        .query(&[("observationHead", "finalized")])
+        .send()?
+        .error_for_status()?
+        .text()?;
+    serde_json::from_str(&text).context("flop: not a settlement page")
+}
+
 /// Newest-first settlements back to the window start, each counted once (a
 /// settlement landing between pages shifts the offsets by a row).
 fn fetch(client: &reqwest::blocking::Client, o: &launch::OracleCfg) -> Result<Vec<Print>> {
@@ -733,12 +751,8 @@ fn fetch(client: &reqwest::blocking::Client, o: &launch::OracleCfg) -> Result<Ve
     let mut seen = HashSet::new();
     let mut prints = Vec::new();
     for page in 0..MAX_PAGES {
-        let body = serde_json::json!({
-            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-            "params": {"name": "flop_list_settlements",
-                       "arguments": {"limit": PAGE, "offset": page * PAGE}},
-        });
-        let page = parse_page(&post(client, o, &body)?)?;
+        // The explorer answers an occasional 503: one retry.
+        let page = fetch_page(client, o, page).or_else(|_| fetch_page(client, o, page))?;
         let oldest = page.data.iter().map(|r| r.settled_at).min();
         for row in &page.data {
             if seen.insert((row.extrinsic_hash.clone(), row.event_index)) {
@@ -817,10 +831,6 @@ pub fn table(mark_e6: u64, models: &[Model], o: &launch::OracleCfg) -> String {
 
 /// The MCP reply is JSON or server-sent events; the first event carrying a
 /// `result` or `error` is the reply. The tool result is JSON text.
-fn parse_page(text: &str) -> Result<Page> {
-    serde_json::from_str(&tool_text(text)?).context("flop: tool result is not a settlement page")
-}
-
 fn tool_text(text: &str) -> Result<String> {
     let normalized = text.replace("\r\n", "\n");
     let mut events = normalized.split("\n\n").filter_map(|event| {
@@ -1031,7 +1041,8 @@ mod tests {
 
     fn cfg() -> launch::OracleCfg {
         let c = launch::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../launch/flop-compute.toml")).unwrap();
-        c.oracle
+        // The fixtures space prints a minute apart.
+        launch::OracleCfg { flop_window_s: 6 * 3600, flop_max_age_s: 1800, ..c.oracle }
     }
 
     /// 0.003 FLOP per G_n, the devnet gateway list price.
@@ -1215,6 +1226,9 @@ mod tests {
         let reply = serde_json::json!({"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":inner}]}});
         let sse = format!("event: message\ndata: {reply}\n\n");
         // `data:` with no space is valid SSE too.
+        // The explorer's reply is the bare page.
+        assert_eq!(serde_json::from_str::<Page>(inner).unwrap().data[0].print().unwrap().gn, 16);
+        let parse_page = |text: &str| -> Result<Page> { Ok(serde_json::from_str(&tool_text(text)?)?) };
         assert_eq!(parse_page(&format!("data:{reply}\n")).unwrap().data.len(), 1);
         // A notification event before the reply is skipped.
         let note = r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{}}"#;
